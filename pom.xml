@@ -42,6 +42,9 @@
         <guice.version>5.1.0</guice.version>
         <dropwizard.guicey.version>5.4.2</dropwizard.guicey.version>
 
+        <langchain4j.version>1.19.0</langchain4j.version> <!-- Use the stableVersion from the document -->
+
+
     </properties>
 
     <dependencyManagement>
@@ -59,6 +62,24 @@
 
     <dependencies>
 
+        <!-- LangChain4j Core -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+        <!-- LangChain4j OpenAI integration (for Ollama's compatible API) -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-open-ai</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+        <!-- For @Tool annotations -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-tools</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
 
         <dependency>
             <groupId>javax.ws.rs</groupId>
@@ -130,7 +151,6 @@
             <groupId>in.vectorpro.dropwizard</groupId>
             <version>${dropwizard.swagger.version}</version>
         </dependency>
-
 
         <dependency>
             <groupId>io.appform.core</groupId>

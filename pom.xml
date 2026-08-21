@@ -75,11 +75,6 @@
             <version>${langchain4j.version}</version>
         </dependency>
         <!-- For @Tool annotations -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-tools</artifactId>
-            <version>${langchain4j.version}</version>
-        </dependency>
 
         <dependency>
             <groupId>javax.ws.rs</groupId>

@@ -1,0 +1,22 @@
+server:
+  adminMinThreads: 1
+  adminMaxThreads: 64
+  applicationConnectors:
+    - type: http
+      port: 8088
+  adminConnectors:
+    - type: http
+      port: 8087
+defaultSize: 5
+swagger:
+  resourcePackage: com.langchain.central.resource
+logging:
+  level: INFO
+  loggers:
+    com.langchain: INFO
+    org.hibernate: DEBUG
+  appenders:
+    - type: console
+      threshold: INFO
+      timeZone: IST
+      logFormat: "%(%-5level) %X{X-TRACE-ID}  %X{span_id} [%date] [%thread] [%logger{0}]: %message%n"

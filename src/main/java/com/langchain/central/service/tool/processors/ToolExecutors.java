@@ -1,4 +1,4 @@
-package com.langchain.central.service.tool;
+package com.langchain.central.service.tool.processors;
 
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -32,7 +32,7 @@ public final class ToolExecutors {
      */
     public static Map<ToolSpecification, ToolExecutor> from(final Collection<?> toolServices) {
         final Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
-        log.info("from {} to {}", toolServices.size(), toolServices);
+
         for (final Object toolService : toolServices) {
             for (final ToolSpecification specification :
                     ToolSpecifications.toolSpecificationsFrom(toolService)) {

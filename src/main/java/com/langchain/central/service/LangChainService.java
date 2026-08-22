@@ -11,8 +11,8 @@ import com.langchain.central.config.LLMConfig;
 import com.langchain.central.model.AIRequest;
 import com.langchain.central.model.AIResponse;
 import com.langchain.central.model.ToolResponse;
-import com.langchain.central.service.tool.TextToolCallParser;
-import com.langchain.central.service.tool.ToolExecutors;
+import com.langchain.central.service.tool.processors.TextToolCallParser;
+import com.langchain.central.service.tool.processors.ToolExecutors;
 import com.langchain.central.service.tool.ToolService;
 import com.langchain.central.util.LLMConvertors;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -27,6 +27,7 @@ import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -50,15 +51,18 @@ public class LangChainService {
     private static final int MAX_TEXT_TOOL_CALL_RETRIES = 2;
 
     private final LLMConfig llmConfig;
+    private final TextToolCallParser textToolCallParser;
     private final Map<AssistanceType, Set<ToolService>> toolsByAssistance =
             new EnumMap<>(AssistanceType.class);
     private final Map<String, Assistant> assistants = new ConcurrentHashMap<>();
 
     @Inject
     public LangChainService(final LLMConfig llmConfig,
+                            final TextToolCallParser textToolCallParser,
                             @Named(MOVIE_TOOLS) final Set<ToolService> movieToolServices,
                             @Named(GIT_TOOLS) final Set<ToolService> gitToolServices) {
         this.llmConfig = llmConfig;
+        this.textToolCallParser = textToolCallParser;
         this.toolsByAssistance.put(AssistanceType.MOVIE, movieToolServices);
         this.toolsByAssistance.put(AssistanceType.GIT, gitToolServices);
 
@@ -89,12 +93,12 @@ public class LangChainService {
         Result<String> result = assistant.assistance().chat(sessionId, request.getPrompt());
 
         for (int attempt = 0; attempt < MAX_TEXT_TOOL_CALL_RETRIES && !hasToolCalls(result); attempt++) {
-            final ToolExecutionRequest recoveredCall =
-                    TextToolCallParser.parse(result.content(), assistant.toolNames());
-            if (recoveredCall == null) {
+            final Optional<ToolExecutionRequest> recoveredCall =
+                    textToolCallParser.parse(result.content(), assistant.toolNames());
+            if (recoveredCall.isEmpty()) {
                 break;
             }
-            final ToolResponse toolResponse = assistant.execute(recoveredCall, sessionId);
+            final ToolResponse toolResponse = assistant.execute(recoveredCall.get(), sessionId);
             recovered.add(toolResponse);
             result = assistant.assistance().chat(sessionId, followUpFor(toolResponse));
         }

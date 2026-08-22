@@ -7,6 +7,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.service.AiServices;
 import io.swagger.v3.oas.annotations.Operation;
+import java.time.Duration;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
 import javax.ws.rs.POST;
@@ -25,6 +26,35 @@ import lombok.extern.slf4j.Slf4j;
 @Consumes(MediaType.APPLICATION_JSON)
 @Path("/langchain")
 public class LangChainResource {
+
+    /** OpenAI-compatible endpoint exposed by the local Ollama / llama.cpp server. */
+    private static final String BASE_URL =
+            System.getenv().getOrDefault("LLM_BASE_URL", "http://localhost:11434/v1");
+
+    /** Local GGUF model served by Ollama (unsloth/Llama-3.2-1B-Instruct-GGUF). */
+    private static final String MODEL_NAME =
+            System.getenv().getOrDefault("LLM_MODEL_NAME",
+                    "hf.co/unsloth/Llama-3.2-1B-Instruct-GGUF:UD-Q4_K_XL");
+
+    private final MovieAssistant assistant;
+
+    public LangChainResource() {
+        final ChatModel model = OpenAiChatModel.builder()
+                .baseUrl(BASE_URL)
+                .modelName(MODEL_NAME)
+                .apiKey("not-needed") // local server ignores it, but the client requires a value
+                .temperature(0.0)
+                .timeout(Duration.ofMinutes(2))
+                .logRequests(true)
+                .logResponses(true)
+                .build();
+
+        this.assistant = AiServices.builder(MovieAssistant.class)
+                .chatModel(model)
+                .tools(new LangChainService(new MovieDataStorage()))
+                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+                .build();
+    }
 
     @GET
     @Path("/{event}")
@@ -46,26 +76,9 @@ public class LangChainResource {
     public Response chatWithLangChain(@PathParam("event") final String event) {
         log.info("chatting with langchain  is  {}","start");
         try{
-            ChatModel model = OpenAiChatModel.builder()
-                    .baseUrl("http://localhost:11434/v1/") // Ollama's OpenAI-compatible API endpoint
-                    .modelName("llama3")                  // The model you pulled in Ollama
-                    // .apiKey("sk-123") // Not strictly needed for local Ollama, but can be set to any non-empty string if the builder requires it
-                    .build();
-
-            // 2. Instantiate your custom MovieDataTool
-            LangChainService movieTool = new LangChainService(new MovieDataStorage());
-
-
-            MovieAssistant assistant = AiServices.builder(MovieAssistant.class)
-                    .chatModel(model)
-                    .tools(movieTool) // Provide your custom tool
-                    .chatMemory(MessageWindowChatMemory.withMaxMessages(10)) // Keep context for 10 messages
-                    .build();
-            System.out.println("Inside the Langchain chat...... ");
-            System.out.println("--- Movie Assistant Ready ---");
-            System.out.println("Ask me about movies in my database (e.g., 'What is the genre of Inception?', 'Who directed Pulp Fiction?'). Type 'exit' to quit.");
+            log.info("Using local model {} at {}", MODEL_NAME, BASE_URL);
             String assistantResponse = assistant.chat(event);
-            System.out.println("Assistant: " + assistantResponse);
+            log.info("Assistant: {}", assistantResponse);
             return Response.ok().entity("Success : "+ assistantResponse).build();
         } catch (Exception e) {
             log.error("chatting with langchain  is  {}","value",e);

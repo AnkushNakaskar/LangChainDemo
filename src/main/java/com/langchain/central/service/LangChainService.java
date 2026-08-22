@@ -10,6 +10,7 @@ import com.langchain.central.assistance.MovieAssistance;
 import com.langchain.central.config.LLMConfig;
 import com.langchain.central.model.AIRequest;
 import com.langchain.central.model.AIResponse;
+import com.langchain.central.service.tool.ToolExecutors;
 import com.langchain.central.service.tool.ToolService;
 import com.langchain.central.util.LLMConvertors;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
@@ -112,7 +113,8 @@ public class LangChainService {
                         MessageWindowChatMemory.withMaxMessages(llmConfig.getMaxMemoryMessages()));
 
         if (!tools.isEmpty()) {
-            builder.tools(tools);
+            // executors are wrapped so malformed arguments from small models are repaired
+            builder.tools(ToolExecutors.from(tools));
         }
         return builder.build();
     }

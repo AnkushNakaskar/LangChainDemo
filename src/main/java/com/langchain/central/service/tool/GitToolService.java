@@ -82,20 +82,24 @@ public class GitToolService implements ToolService {
     }
 
     @Tool("Run git pull in a repository that is already in the workspace. Returns the git output.")
-    public String gitPull(@P("Repository directory name inside the workspace") String repositoryName) {
-        final Path repository = validRepository(repositoryName);
+    public String gitPull(@P("Repository directory name inside the workspace, or its https url")
+                          String repositoryName) {
+        final String name = toRepositoryName(repositoryName);
+        final Path repository = validRepository(name);
         if (repository == null) {
-            return repositoryProblem(repositoryName);
+            return repositoryProblem(repositoryName, name);
         }
         return execute(repository, List.of("git", "pull"));
     }
 
     @Tool("Rebase the current branch of a workspace repository onto another branch. Returns the git output.")
-    public String gitRebase(@P("Repository directory name inside the workspace") String repositoryName,
+    public String gitRebase(@P("Repository directory name inside the workspace, or its https url")
+                            String repositoryName,
                             @P("Branch to rebase onto, for example main") String ontoBranch) {
-        final Path repository = validRepository(repositoryName);
+        final String name = toRepositoryName(repositoryName);
+        final Path repository = validRepository(name);
         if (repository == null) {
-            return repositoryProblem(repositoryName);
+            return repositoryProblem(repositoryName, name);
         }
         if (!REF_NAME.matcher(nullToEmpty(ontoBranch)).matches()) {
             return "Rejected: invalid branch name '" + ontoBranch + "'.";
@@ -104,10 +108,12 @@ public class GitToolService implements ToolService {
     }
 
     @Tool("Show the working tree status of a workspace repository.")
-    public String gitStatus(@P("Repository directory name inside the workspace") String repositoryName) {
-        final Path repository = validRepository(repositoryName);
+    public String gitStatus(@P("Repository directory name inside the workspace, or its https url")
+                            String repositoryName) {
+        final String name = toRepositoryName(repositoryName);
+        final Path repository = validRepository(name);
         if (repository == null) {
-            return repositoryProblem(repositoryName);
+            return repositoryProblem(repositoryName, name);
         }
         return execute(repository, List.of("git", "status", "--short", "--branch"));
     }
@@ -153,24 +159,46 @@ public class GitToolService implements ToolService {
     /** @return the repository path, or {@code null} when the name is invalid or not a repository */
     private Path validRepository(final String repositoryName) {
         if (!gitConfig.isEnabled() || !REPO_NAME.matcher(nullToEmpty(repositoryName)).matches()) {
+            log.warn("Invalid repository name '{}'", repositoryName);
             return null;
         }
         final Path repository = resolveInWorkspace(repositoryName);
         if (repository == null || !Files.isDirectory(repository.resolve(".git"))) {
+            log.warn("Repository '{}' is not present in the workspace {}", repositoryName, workspace);
             return null;
         }
         return repository;
     }
 
-    private String repositoryProblem(final String repositoryName) {
+    private String repositoryProblem(final String requested, final String resolvedName) {
         if (!gitConfig.isEnabled()) {
             return "Git tools are disabled.";
         }
-        if (!REPO_NAME.matcher(nullToEmpty(repositoryName)).matches()) {
-            return "Rejected: invalid repository name '" + repositoryName + "'.";
+        if (resolvedName == null || !REPO_NAME.matcher(resolvedName).matches()) {
+            if (requested == null || requested.isBlank()) {
+                return "No repository was supplied. Call this tool again and put the repository "
+                        + "directory name or its https url directly in the repositoryName argument. "
+                        + "Use listRepositories to see the available repositories.";
+            }
+            return "Rejected: invalid repository name '" + requested + "'.";
         }
-        return "Repository '" + repositoryName + "' is not present in the workspace. "
-                + "Clone it first, or call listRepositories to see what is available.";
+        return "Repository '" + resolvedName + "' is not present in the workspace. "
+                + "Clone it first with gitClone, or call listRepositories to see what is available.";
+    }
+
+    /**
+     * Accepts either a plain directory name or the repository's https url, since a model asked to
+     * "pull &lt;url&gt;" naturally passes the url. Returns {@code null} when neither form is safe.
+     */
+    private String toRepositoryName(final String repositoryNameOrUrl) {
+        final String value = nullToEmpty(repositoryNameOrUrl).strip();
+        if (value.isEmpty()) {
+            return null;
+        }
+        if (value.contains("://")) {
+            return isValidRepositoryUrl(value) ? directoryNameFrom(value) : null;
+        }
+        return REPO_NAME.matcher(value).matches() ? value : null;
     }
 
     /** Resolves a name under the workspace, returning {@code null} if it would escape it. */

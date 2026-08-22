@@ -11,6 +11,7 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolExecution;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
@@ -58,8 +59,26 @@ public final class LLMConvertors {
                                           final String modelName,
                                           final String sessionId,
                                           final long elapsedNanos) {
+        return toAIResponse(result, modelName, sessionId, elapsedNanos, List.of());
+    }
+
+    /**
+     * @param extraToolResponses tool calls executed outside langchain4j, because the model wrote
+     *                           them into its text answer instead of into {@code tool_calls}
+     */
+    public static AIResponse toAIResponse(final Result<String> result,
+                                          final String modelName,
+                                          final String sessionId,
+                                          final long elapsedNanos,
+                                          final List<ToolResponse> extraToolResponses) {
         final TokenUsage usage = result.tokenUsage();
         final FinishReason finishReason = result.finishReason();
+
+        final List<ToolResponse> toolResponses = new ArrayList<>(extraToolResponses);
+        final List<ToolResponse> executed = toToolResponses(result);
+        if (executed != null) {
+            toolResponses.addAll(executed);
+        }
 
         return AIResponse.builder()
                 .model(modelName)
@@ -72,7 +91,7 @@ public final class LLMConvertors {
                 .promptEvalCount(usage == null ? null : usage.inputTokenCount())
                 .evalCount(usage == null ? null : usage.outputTokenCount())
                 .totalTokenCount(usage == null ? null : usage.totalTokenCount())
-                .tools(toToolResponses(result))
+                .tools(toolResponses.isEmpty() ? null : toolResponses)
                 .build();
     }
 

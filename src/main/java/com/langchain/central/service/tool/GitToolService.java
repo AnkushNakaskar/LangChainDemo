@@ -84,6 +84,7 @@ public class GitToolService implements ToolService {
     @Tool("Run git pull in a repository that is already in the workspace. Returns the git output.")
     public String gitPull(@P("Repository directory name inside the workspace, or its https url")
                           String repositoryName) {
+        log.info("Tool called: gitPull for repository {}", repositoryName);
         final String name = toRepositoryName(repositoryName);
         final Path repository = validRepository(name);
         if (repository == null) {

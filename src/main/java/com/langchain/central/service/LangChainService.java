@@ -10,13 +10,18 @@ import com.langchain.central.assistance.MovieAssistance;
 import com.langchain.central.config.LLMConfig;
 import com.langchain.central.model.AIRequest;
 import com.langchain.central.model.AIResponse;
+import com.langchain.central.model.ToolResponse;
+import com.langchain.central.service.tool.TextToolCallParser;
 import com.langchain.central.service.tool.ToolExecutors;
 import com.langchain.central.service.tool.ToolService;
 import com.langchain.central.util.LLMConvertors;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.ToolExecutor;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -41,10 +46,13 @@ public class LangChainService {
     public static final String MOVIE_TOOLS = "movieTools";
     public static final String GIT_TOOLS = "gitTools";
 
+    /** How many times a tool call written as plain text is replayed before giving up. */
+    private static final int MAX_TEXT_TOOL_CALL_RETRIES = 2;
+
     private final LLMConfig llmConfig;
     private final Map<AssistanceType, Set<ToolService>> toolsByAssistance =
             new EnumMap<>(AssistanceType.class);
-    private final Map<String, Assistance> assistants = new ConcurrentHashMap<>();
+    private final Map<String, Assistant> assistants = new ConcurrentHashMap<>();
 
     @Inject
     public LangChainService(final LLMConfig llmConfig,
@@ -75,47 +83,99 @@ public class LangChainService {
 
         log.info("Chat request on session {} for assistant {} using model {}",
                 sessionId, assistanceType, modelName);
-        final Result<String> result = assistantFor(assistanceType, modelName, request.isUseTools())
-                .chat(sessionId, request.getPrompt());
-        final long elapsedNanos = System.nanoTime() - startedAt;
 
-        return LLMConvertors.toAIResponse(result, modelName, sessionId, elapsedNanos);
+        final Assistant assistant = assistantFor(assistanceType, modelName, request.isUseTools());
+        final List<ToolResponse> recovered = new ArrayList<>();
+        Result<String> result = assistant.assistance().chat(sessionId, request.getPrompt());
+
+        for (int attempt = 0; attempt < MAX_TEXT_TOOL_CALL_RETRIES && !hasToolCalls(result); attempt++) {
+            final ToolExecutionRequest recoveredCall =
+                    TextToolCallParser.parse(result.content(), assistant.toolNames());
+            if (recoveredCall == null) {
+                break;
+            }
+            final ToolResponse toolResponse = assistant.execute(recoveredCall, sessionId);
+            recovered.add(toolResponse);
+            result = assistant.assistance().chat(sessionId, followUpFor(toolResponse));
+        }
+
+        final long elapsedNanos = System.nanoTime() - startedAt;
+        return LLMConvertors.toAIResponse(result, modelName, sessionId, elapsedNanos, recovered);
     }
 
-    private Assistance assistantFor(final AssistanceType assistanceType,
-                                    final String modelName,
-                                    final boolean useTools) {
+    private static boolean hasToolCalls(final Result<String> result) {
+        return result.toolExecutions() != null && !result.toolExecutions().isEmpty();
+    }
+
+    /** Hands the recovered tool output back to the model so it can answer, or correct its call. */
+    private static String followUpFor(final ToolResponse toolResponse) {
+        return """
+                The tool %s was executed with arguments %s and returned:
+                %s
+                Answer my previous request using only that output. If the output says the call was \
+                rejected or that an argument was missing, call the tool again with the corrected \
+                arguments. Reply in plain sentences and never reply with JSON.""".formatted(
+                toolResponse.getName(), toolResponse.getArguments(), toolResponse.getResult());
+    }
+
+    private Assistant assistantFor(final AssistanceType assistanceType,
+                                   final String modelName,
+                                   final boolean useTools) {
         final String key = assistanceType + "|" + modelName + "|tools=" + useTools;
         return assistants.computeIfAbsent(key,
                 ignored -> buildAssistant(assistanceType, modelName, useTools));
     }
 
-    private Assistance buildAssistant(final AssistanceType assistanceType,
-                                      final String modelName,
-                                      final boolean useTools) {
+    private Assistant buildAssistant(final AssistanceType assistanceType,
+                                     final String modelName,
+                                     final boolean useTools) {
         final ChatModel model = LLMConvertors.toChatModel(llmConfig, modelName);
-        final Collection<Object> tools = useTools
+        final Collection<Object> toolServices = useTools
                 ? new ArrayList<>(toolsByAssistance.getOrDefault(assistanceType, Set.of()))
                 : List.of();
+        // executors are wrapped so malformed arguments from small models are repaired
+        final Map<ToolSpecification, ToolExecutor> tools = ToolExecutors.from(toolServices);
 
-        return switch (assistanceType) {
+        final Assistance assistance = switch (assistanceType) {
             case GIT -> build(GitAssistance.class, model, tools);
             case MOVIE -> build(MovieAssistance.class, model, tools);
         };
+        return new Assistant(assistance, tools);
     }
 
     private <T extends Assistance> T build(final Class<T> assistanceType,
                                            final ChatModel model,
-                                           final Collection<Object> tools) {
+                                           final Map<ToolSpecification, ToolExecutor> tools) {
         final AiServices<T> builder = AiServices.builder(assistanceType)
                 .chatModel(model)
                 .chatMemoryProvider(sessionId ->
                         MessageWindowChatMemory.withMaxMessages(llmConfig.getMaxMemoryMessages()));
 
         if (!tools.isEmpty()) {
-            // executors are wrapped so malformed arguments from small models are repaired
-            builder.tools(ToolExecutors.from(tools));
+            builder.tools(tools);
         }
         return builder.build();
+    }
+
+    /** An assistant together with the executors it was built with, so text calls can be replayed. */
+    private record Assistant(Assistance assistance, Map<ToolSpecification, ToolExecutor> tools) {
+
+        Set<String> toolNames() {
+            return tools.keySet().stream().map(ToolSpecification::name).collect(Collectors.toSet());
+        }
+
+        ToolResponse execute(final ToolExecutionRequest request, final Object memoryId) {
+            final String output = tools.entrySet().stream()
+                    .filter(entry -> entry.getKey().name().equals(request.name()))
+                    .findFirst()
+                    .map(entry -> entry.getValue().execute(request, memoryId))
+                    .orElse("Unknown tool '" + request.name() + "'.");
+
+            return ToolResponse.builder()
+                    .name(request.name())
+                    .arguments(request.arguments())
+                    .result(output)
+                    .build();
+        }
     }
 }

@@ -4,11 +4,13 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agent.tool.ToolSpecifications;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolExecutor;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -41,22 +43,32 @@ public final class ToolExecutors {
                             specification.name(), toolService.getClass().getSimpleName());
                     continue;
                 }
-                tools.put(specification, sanitizing(new DefaultToolExecutor(toolService, method)));
+                tools.put(specification,
+                        sanitizing(new DefaultToolExecutor(toolService, method),
+                                parameterNamesOf(specification)));
             }
         }
         return tools;
     }
 
-    /** Delegates to the real executor after rewriting the arguments. */
-    private static ToolExecutor sanitizing(final ToolExecutor delegate) {
-        return (request, memoryId) -> {
-            log.info("delegating the request inside the ToolExecutor : {}",request);
-            return delegate.execute(rewrite(request), memoryId);
-        };
+    /** @return the tool's declared parameter names, in declaration order */
+    private static List<String> parameterNamesOf(final ToolSpecification specification) {
+        final JsonObjectSchema parameters = specification.parameters();
+        if (parameters == null || parameters.properties() == null) {
+            return List.of();
+        }
+        return List.copyOf(parameters.properties().keySet());
     }
 
-    private static ToolExecutionRequest rewrite(final ToolExecutionRequest request) {
-        final String sanitized = ToolArgumentSanitizer.sanitize(request.arguments());
+    /** Delegates to the real executor after rewriting the arguments. */
+    private static ToolExecutor sanitizing(final ToolExecutor delegate,
+                                           final List<String> parameterNames) {
+        return (request, memoryId) -> delegate.execute(rewrite(request, parameterNames), memoryId);
+    }
+
+    private static ToolExecutionRequest rewrite(final ToolExecutionRequest request,
+                                                final List<String> parameterNames) {
+        final String sanitized = ToolArgumentSanitizer.sanitize(request.arguments(), parameterNames);
         if (sanitized == null || sanitized.equals(request.arguments())) {
             return request;
         }

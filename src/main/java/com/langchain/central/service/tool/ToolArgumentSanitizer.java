@@ -3,6 +3,7 @@ package com.langchain.central.service.tool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import lombok.AccessLevel;
@@ -41,7 +42,16 @@ public final class ToolArgumentSanitizer {
      * @return equivalent JSON with schema envelopes removed, or the input when nothing needed fixing
      */
     public static String sanitize(final String arguments) {
-        log.info("sanitize arguments: {}", arguments);
+        return sanitize(arguments, List.of());
+    }
+
+    /**
+     * @param arguments      raw JSON arguments from the model
+     * @param parameterNames the tool's declared parameter names, in declaration order
+     * @return equivalent JSON keyed by the tool's real parameter names, or the input when nothing
+     *         needed fixing
+     */
+    public static String sanitize(final String arguments, final List<String> parameterNames) {
         if (arguments == null || arguments.isBlank()) {
             return arguments;
         }
@@ -59,7 +69,8 @@ public final class ToolArgumentSanitizer {
                 }
             });
 
-            final String result = MAPPER.writeValueAsString(cleaned);
+            final ObjectNode bound = bindToParameters(root, cleaned, parameterNames);
+            final String result = MAPPER.writeValueAsString(bound);
             if (!result.equals(arguments)) {
                 log.debug("Rewrote tool arguments {} as {}", arguments, result);
             }
@@ -68,6 +79,56 @@ public final class ToolArgumentSanitizer {
             log.debug("Could not sanitize tool arguments {}", arguments, e);
             return arguments;
         }
+    }
+
+    /**
+     * Keys the surviving values by the tool's real parameter names.
+     *
+     * <p>A model may hand back the right value under the wrong key, for example
+     * {@code {"type":"function","properties":"Inception"}} for a {@code movieTitle} parameter.
+     * Binding by name then yields {@code null} and the tool call is wasted, so when no cleaned key
+     * matches a parameter the plain values are assigned to the parameters positionally.
+     */
+    private static ObjectNode bindToParameters(final JsonNode root,
+                                               final ObjectNode cleaned,
+                                               final List<String> parameterNames) {
+        if (parameterNames.isEmpty() || parameterNames.stream().anyMatch(cleaned::has)) {
+            return cleaned;
+        }
+
+        final List<JsonNode> values = new ArrayList<>();
+        collectValues(cleaned, values);
+        if (values.isEmpty()) {
+            collectValues(root, values);
+        }
+        if (values.isEmpty()) {
+            return cleaned;
+        }
+
+        final ObjectNode bound = MAPPER.createObjectNode();
+        for (int i = 0; i < parameterNames.size() && i < values.size(); i++) {
+            bound.set(parameterNames.get(i), values.get(i));
+        }
+        return bound.isEmpty() ? cleaned : bound;
+    }
+
+    /** Gathers plain scalar values, in document order, skipping anything that is schema. */
+    private static void collectValues(final JsonNode node, final List<JsonNode> values) {
+        if (node.isValueNode()) {
+            if (!node.isNull() && !node.asText().isBlank()) {
+                values.add(node);
+            }
+            return;
+        }
+        if (node.isArray()) {
+            node.forEach(child -> collectValues(child, values));
+            return;
+        }
+        node.fields().forEachRemaining(entry -> {
+            if (!SCHEMA_KEYS.contains(entry.getKey()) && !isSchemaNoise(entry.getKey(), entry.getValue())) {
+                collectValues(entry.getValue(), values);
+            }
+        });
     }
 
     /** Descends through wrapper keys until the node holding the real arguments is reached. */

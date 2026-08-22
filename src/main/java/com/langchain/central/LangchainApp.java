@@ -14,6 +14,7 @@ import io.dropwizard.forms.MultiPartBundle;
 import io.dropwizard.setup.Bootstrap;
 import io.dropwizard.setup.Environment;
 import ru.vyarus.dropwizard.guice.GuiceBundle;
+import ru.vyarus.dropwizard.guice.injector.lookup.InjectorLookup;
 
 /**
  * @author ankush.nakaskar
@@ -30,7 +31,10 @@ public class LangchainApp extends Application<BasicConfiguration> {
     public void run(final BasicConfiguration basicConfiguration,
                     final Environment environment) {
 
-        environment.jersey().register(new LangChainResource());
+        environment.jersey().register(
+                InjectorLookup.getInjector(this)
+                        .orElseThrow(() -> new IllegalStateException("Guice injector is not available"))
+                        .getInstance(LangChainResource.class));
 
     }
 

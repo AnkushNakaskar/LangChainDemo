@@ -35,6 +35,9 @@ public class MovieDataStorage {
     );
 
     public String getMovieAttribute(String movieTitle, String attributeName) {
+        if (movieTitle == null || movieTitle.isBlank()) {
+            return "No movie title was provided.";
+        }
         return Optional.ofNullable(movieDatabase.get(movieTitle))
                 .map(data -> data.get(attributeName))
                 .orElse("Movie not found or attribute not available.");

@@ -1,13 +1,13 @@
 package com.langchain.central.resource;
 
-import com.langchain.central.db.MovieDataStorage;
+import com.google.inject.Inject;
+import com.langchain.central.model.AIRequest;
+import com.langchain.central.model.AIResponse;
 import com.langchain.central.service.LangChainService;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.openai.OpenAiChatModel;
-import dev.langchain4j.service.AiServices;
 import io.swagger.v3.oas.annotations.Operation;
-import java.time.Duration;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import javax.validation.Valid;
+import javax.validation.constraints.NotNull;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
 import javax.ws.rs.POST;
@@ -16,6 +16,7 @@ import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -25,72 +26,46 @@ import lombok.extern.slf4j.Slf4j;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @Path("/langchain")
+@RequiredArgsConstructor(onConstructor = @__(@Inject))
 public class LangChainResource {
 
-    /** OpenAI-compatible endpoint exposed by the local Ollama / llama.cpp server. */
-    private static final String BASE_URL =
-            System.getenv().getOrDefault("LLM_BASE_URL", "http://localhost:11434/v1");
-
-    /** Local GGUF model served by Ollama (unsloth/Llama-3.2-1B-Instruct-GGUF). */
-    private static final String MODEL_NAME =
-            System.getenv().getOrDefault("LLM_MODEL_NAME",
-                    "hf.co/unsloth/Llama-3.2-1B-Instruct-GGUF:UD-Q4_K_XL");
-
-    private final MovieAssistant assistant;
-
-    public LangChainResource() {
-        final ChatModel model = OpenAiChatModel.builder()
-                .baseUrl(BASE_URL)
-                .modelName(MODEL_NAME)
-                .apiKey("not-needed") // local server ignores it, but the client requires a value
-                .temperature(0.0)
-                .timeout(Duration.ofMinutes(2))
-                .logRequests(true)
-                .logResponses(true)
-                .build();
-
-        this.assistant = AiServices.builder(MovieAssistant.class)
-                .chatModel(model)
-                .tools(new LangChainService(new MovieDataStorage()))
-                .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
-                .build();
-    }
+    private final LangChainService langChainService;
 
     @GET
     @Path("/{event}")
     @Operation(summary = "API to test oLangchain ")
     public Response testLangChain(@PathParam("event") final String event) {
-        log.info("Langchain testing is  {}","start");
-        try{
-            System.out.println("Inside the Langchain...... ");
+        log.info("Langchain testing is  {}", "start");
+        try {
+            langChainService.process();
             return Response.ok().entity("Success").build();
-        }finally {
-            log.info("langchain is  {}","value");
+        } finally {
+            log.info("langchain is  {}", "value");
         }
     }
-
 
     @POST
-    @Path("/chat/{event}")
+    @Path("/chat")
     @Operation(summary = "API to chat with Langchain ")
-    public Response chatWithLangChain(@PathParam("event") final String event) {
-        log.info("chatting with langchain  is  {}","start");
-        try{
-            log.info("Using local model {} at {}", MODEL_NAME, BASE_URL);
-            String assistantResponse = assistant.chat(event);
-            log.info("Assistant: {}", assistantResponse);
-            return Response.ok().entity("Success : "+ assistantResponse).build();
+    @RequestBody(description = "Prompt, and optionally a model override and a sessionId")
+    public AIResponse chatWithLangChain(@Valid @NotNull final AIRequest request) {
+        log.info("chatting with langchain  is  {}", "start");
+        try {
+            final AIResponse response = langChainService.chat(request);
+            log.info("Assistant responded with {} characters",
+                    response.getResponse() == null ? 0 : response.getResponse().length());
+            return response;
         } catch (Exception e) {
-            log.error("chatting with langchain  is  {}","value",e);
-            throw new RuntimeException(e);
-        }finally {
-            log.info("langchain is  {}","value");
+            log.error("chatting with langchain failed for prompt {}", request.getPrompt(), e);
+            return AIResponse.builder()
+                    .model(request.getModel())
+                    .sessionId(request.getSessionId())
+                    .done(false)
+                    .doneReason("error")
+                    .error(e.getMessage())
+                    .build();
+        } finally {
+            log.info("langchain is  {}", "value");
         }
     }
-
-
-    interface MovieAssistant {
-        String chat(String userMessage);
-    }
-
 }

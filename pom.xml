@@ -165,6 +165,16 @@
         <plugins>
 
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.11.0</version>
+                <configuration>
+                    <!-- keeps real parameter names so @Tool arguments aren't exposed as arg0, arg1 -->
+                    <parameters>true</parameters>
+                </configuration>
+            </plugin>
+
+            <plugin>
                 <artifactId>maven-shade-plugin</artifactId>
                 <configuration>
                     <createDependencyReducedPom>true</createDependencyReducedPom>

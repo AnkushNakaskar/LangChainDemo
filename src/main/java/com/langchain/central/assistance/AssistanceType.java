@@ -9,4 +9,7 @@ public enum AssistanceType {
 
     /** Answers questions about the movie database. */
     MOVIE,
+
+    /** Answers questions about the GIT. */
+    GIT,
 }

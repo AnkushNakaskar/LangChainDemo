@@ -3,10 +3,13 @@ package com.langchain.central.service;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.langchain.central.assistance.AssistanceType;
+import com.langchain.central.assistance.GitAssistance;
 import com.langchain.central.assistance.MovieAssistance;
 import com.langchain.central.config.LLMConfig;
 import com.langchain.central.model.AIRequest;
 import com.langchain.central.model.AIResponse;
+import com.langchain.central.service.tool.GitToolService;
+import com.langchain.central.service.tool.MovieToolService;
 import com.langchain.central.service.tool.ToolService;
 import com.langchain.central.util.LLMConvertors;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
@@ -41,19 +44,73 @@ import lombok.extern.slf4j.Slf4j;
 public class LangChainService {
 
     private final LLMConfig llmConfig;
-    private final Set<ToolService> movieTools;
+    private final Set<MovieToolService> movieTools;
+    private final Set<GitToolService> gitTools;
     private final Map<String, MovieAssistance> assistants = new ConcurrentHashMap<>();
+    private final Map<String, GitAssistance> gitAssistants = new ConcurrentHashMap<>();
 
     @Inject
-    public LangChainService(final LLMConfig llmConfig, final Set<ToolService> movieTools) {
+    public LangChainService(final LLMConfig llmConfig, final Set<MovieToolService> movieTools,final Set<GitToolService> gitTools) {
         this.llmConfig = llmConfig;
         this.movieTools = movieTools;
-
+        this.gitTools = gitTools;
         log.info("LLM configured as {} model {} at {}",
                 llmConfig.getType(), llmConfig.getModelName(), llmConfig.getBaseUrl());
         log.info("Movie assistant registered tools {}",
                 movieTools.stream().map(ToolService::name).collect(Collectors.toList()));
+        log.info("Git assistant registered tools {}",
+                gitTools.stream().map(ToolService::name).collect(Collectors.toList()));
     }
+
+
+    /**
+     * Sends the prompt to the model and maps the outcome, including any tool the model called,
+     * onto {@link AIResponse}.
+     */
+    public AIResponse chatWithGit(final AIRequest request) {
+        final AssistanceType assistanceType = request.getAssistant();
+        final String modelName = request.getModelOrDefault(llmConfig.getModelName());
+        final String sessionId = request.getSessionId();
+        final long startedAt = System.nanoTime();
+
+        log.info("Chat request on session {} for assistant {} using model {}, tools {}",
+                sessionId, assistanceType, modelName,
+                request.isUseTools() ? "enabled" : "disabled");
+
+        final GitAssistance assistant = assistantForGit(modelName, request.isUseTools());
+        final Result<String> result = assistant.chat(sessionId, request.getPrompt());
+
+        return LLMConvertors.toAIResponse(
+                result, modelName, sessionId, System.nanoTime() - startedAt);
+    }
+
+    /** Assistants are cached per model and tool combination; see the class comment. */
+    private GitAssistance assistantForGit(final String modelName, final boolean useTools) {
+        return gitAssistants.computeIfAbsent(modelName + "|tools=" + useTools,
+                ignored -> buildForGit(modelName, useTools));
+    }
+
+    private GitAssistance buildForGit(final String modelName, final boolean useTools) {
+        final ChatModel model = LLMConvertors.toChatModel(llmConfig, modelName);
+
+        final AiServices<GitAssistance> builder = AiServices.builder(GitAssistance.class)
+                .chatModel(model)
+                // one memory per sessionId, so concurrent conversations do not read each other
+                .chatMemoryProvider(sessionId ->
+                        MessageWindowChatMemory.withMaxMessages(llmConfig.getMaxMemoryMessages()));
+
+        if (useTools && !gitTools.isEmpty()) {
+            final Collection<Object> tools = new ArrayList<>(gitTools);
+            builder.tools(tools)
+                    // a small model that is unhappy with a tool result will otherwise keep calling
+                    // tools; langchain4j allows a hundred rounds by default
+                    .maxToolCallingRoundTrips(llmConfig.getMaxToolCallingRoundTrips());
+        }
+        log.info("Built Git assistant for model {} with tools {}", modelName,
+                useTools ? toolNames() : List.of());
+        return builder.build();
+    }
+
 
     /**
      * Sends the prompt to the model and maps the outcome, including any tool the model called,

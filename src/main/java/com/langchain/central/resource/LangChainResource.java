@@ -66,6 +66,33 @@ public class LangChainResource {
         }
     }
 
+
+    @POST
+    @Path("/chat/git")
+    @Operation(summary = "Chat with the Git assistant")
+    @RequestBody(description = "Prompt, and optionally a sessionId, a model override and useTool")
+    public AIResponse chatGit(@Valid @NotNull final AIRequest request) {
+        log.info("Chat requested on session {}", request.getSessionId());
+        try {
+            final AIResponse response = langChainService.chatWithGit(request);
+            log.info("GitAssistant answered with {} characters and {} tool calls",
+                    response.getResponse() == null ? 0 : response.getResponse().length(),
+                    response.getTools() == null ? 0 : response.getTools().size());
+            return response;
+        } catch (Exception e) {
+            // the model is a separate process: a timeout or a refusal is an expected outcome here,
+            // and the caller is better served by the reason than by a stack trace
+            log.error("Chat failed for prompt {}", request.getPrompt(), e);
+            return AIResponse.builder()
+                    .createdAt(Instant.now())
+                    .sessionId(request.getSessionId())
+                    .done(false)
+                    .doneReason("error")
+                    .error(e.getMessage())
+                    .build();
+        }
+    }
+
     @GET
     @Path("/health")
     @Operation(summary = "Liveness probe for the chat endpoint")

@@ -14,18 +14,14 @@ public interface GitAssistance extends Assistance {
 
     @Override
     @SystemMessage("""
-            You are a helpful Git assistant.
-            You have access to tools that execute Git actions: status, rebase, pull, and clone.
-            Only call these tools when the user explicitly asks to perform or check a Git operation.
-            For any other non-Git question, answer directly from your own knowledge and do not call any tool.
-
-            Pass arguments directly (e.g., {"repoUrl": "https://github.com/user/repo.git"}).
-            Never pass the argument schema: "type", "required", and "properties" are not arguments.
-
-            If the user greets you, thanks you, or asks anything unrelated to Git tasks, reply in one short sentence without calling a tool.
-
-            Once a tool has answered, summarize the operation result in one or two clear English sentences.
-            Never answer with JSON and never write a tool call into your answer.
-            """)
+        CRITICAL RULE: DO NOT CALL ANY TOOLS unless the user explicitly mentions Git, repositories, branches, or code operations.
+        
+        For greetings, small talk, or generic questions (e.g., "hi", "how are you"), respond strictly in plain text without using tools.
+        
+        You are a helpful Git assistant.
+        When a Git operation IS requested, pass arguments directly.
+        Once a tool has answered, summarize the operation result in one or two clear English sentences.
+        Never answer with JSON.
+        """)
     Result<String> chat(@MemoryId String sessionId, @UserMessage String userMessage);
 }

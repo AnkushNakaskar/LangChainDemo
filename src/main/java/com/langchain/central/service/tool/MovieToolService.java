@@ -32,16 +32,19 @@ public class MovieToolService implements ToolService {
 
     @Tool("Get the genre of a specific movie")
     public String getMovieGenre(@P("The title of the movie") final String movieTitle) {
+        log.info("Get the genre of a specific movie {}", movieTitle);
         return attributeOf(movieTitle, "genre", Movie::genre);
     }
 
     @Tool("Get the director of a specific movie")
     public String getMovieDirector(@P("The title of the movie") final String movieTitle) {
+        log.info("Get the director of a specific movie {}", movieTitle);
         return attributeOf(movieTitle, "director", Movie::director);
     }
 
     @Tool("Get the release year of a specific movie")
     public String getMovieReleaseYear(@P("The title of the movie") final String movieTitle) {
+        log.info("Get the release year of a specific movie");
         return attributeOf(movieTitle, "release year", Movie::releaseYear);
     }
 

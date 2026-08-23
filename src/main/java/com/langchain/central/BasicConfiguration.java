@@ -3,6 +3,7 @@ package com.langchain.central;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.langchain.central.config.LLMConfig;
+import com.langchain.central.config.GitConfig;
 import in.vectorpro.dropwizard.swagger.SwaggerBundleConfiguration;
 import io.dropwizard.Configuration;
 import javax.validation.Valid;
@@ -25,6 +26,10 @@ public class BasicConfiguration extends Configuration {
     @Valid
     @NotNull
     private LLMConfig llm;
+
+    @Valid
+    @NotNull
+    private GitConfig git;
 
     private String baseName ="resource";
 

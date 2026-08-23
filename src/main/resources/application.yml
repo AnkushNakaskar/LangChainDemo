@@ -17,10 +17,18 @@ llm:
   temperature: 0.0
   timeoutSeconds: 120
   maxMemoryMessages: 10
-  # a small model that is unhappy with a tool result will otherwise keep calling tools
+  # a small model that has its tool calls refused will otherwise keep calling them
   maxToolCallingRoundTrips: 5
   logRequests: false
   logResponses: false
+git:
+  # these tools run real git commands, so they are confined to workspaceDir and allowedHosts
+  enabled: true
+  workspaceDir: /tmp/langchain-git-workspace
+  allowedHosts:
+    - github.com
+  timeoutSeconds: 120
+  maxOutputChars: 4000
 swagger:
   resourcePackage: com.langchain.central.resource
 logging:

@@ -225,14 +225,13 @@ Both returning JSON means you are ready to
 
 ## A note on tool calling
 
-This application lets the model call Java methods (`getMovieGenre`, `gitPull`, …). Very small models
-handle that badly: a 1B model often echoes the *argument schema* it was shown instead of real
-arguments, writes the tool call into its text answer rather than emitting a proper `tool_calls`
-entry, or calls a tool for a plain greeting with arguments it invented on the spot.
+This application lets the model call Java methods (`getMovieGenre`, `listAllMovies`, …). Very small
+models handle that badly: a 1B model often echoes the *argument schema* it was shown instead of real
+arguments, answers in JSON, or writes the tool call into its text answer rather than emitting a
+proper `tool_calls` entry.
 
-The application handles all three — see `ToolArgumentSanitizer`, `TextToolCallParser` and
-`ToolCallGuard` — so a 1B model works well enough for a demo. For dependable behaviour, use a 7B or
-8B model:
+The system message in `MovieAssistance` steers the model away from the first two, so a 1B model
+works well enough for a demo. For dependable behaviour, use a 7B or 8B model:
 
 ```bash
 ollama pull qwen2.5:7b

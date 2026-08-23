@@ -1,8 +1,7 @@
 # LangChain4j Assistants (Experimental)
 
 A Java + LangChain4j service that runs against a **local LLM on your Mac** and lets the model call
-real Java methods as tools — querying an in-memory movie dataset, or running git commands inside a
-sandboxed workspace.
+real Java methods as tools, answering questions from an in-memory movie dataset.
 
 ## About
 
@@ -13,7 +12,19 @@ sandboxed workspace.
 | Assistant | Tools |
 |---|---|
 | `MOVIE` | `getMovieGenre`, `getMovieDirector`, `getMovieReleaseYear`, `listAllMovies` |
-| `GIT` | `gitClone`, `gitPull`, `gitRebase`, `gitStatus`, `listRepositories` |
+
+## Layers
+
+```
+resource/LangChainResource   HTTP only: validate the request, map errors, return AIResponse
+service/LangChainService     orchestration: build and cache assistants, run the chat, convert
+assistance/MovieAssistance   the LangChain4j interface: system message + chat contract
+service/tool/MovieToolService  the @Tool methods, one per question the model may ask
+dao/MovieDao                 data access: InMemoryMovieDao today, a database tomorrow
+```
+
+Tools never touch storage directly and the resource never touches LangChain4j. Swapping
+`InMemoryMovieDao` for a JDBC implementation is a single line in `module/CoreModule`.
 
 ## Local model setup (Mac)
 
@@ -46,19 +57,19 @@ java -jar target/langchain_demo.jar server src/main/resources/application.yml
 | Admin | http://localhost:8087 |
 | Swagger UI | http://localhost:8088/swagger |
 
-## Chat API
+## API
 
-`POST /langchain/chat`
+### `POST /langchain/chat`
+
+The prompt travels in the JSON body; there is no path variant.
 
 | Field | Default | Description |
 |---|---|---|
 | `prompt` | *required* | The user message. |
-| `assistant` | `MOVIE` | `MOVIE` or `GIT`. Decides which tools are offered. |
-| `useTool` | `true` | Set `false` for general questions, so the model answers from its own knowledge. |
+| `assistant` | `MOVIE` | Decides which tools are offered. |
+| `useTool` | `true` | Set `false` for general questions, so the model answers from its own knowledge and no tool is offered at all. |
 | `sessionId` | `default` | Requests sharing a `sessionId` share chat memory. |
 | `model` | `llm.modelName` | Per-request model override. |
-
-Ask about a movie:
 
 ```bash
 curl -X POST http://localhost:8088/langchain/chat \
@@ -72,9 +83,16 @@ curl -X POST http://localhost:8088/langchain/chat \
 
 ```json
 {
+  "model": "llama3.2:1b",
+  "createdAt": "2026-08-23T05:05:34.426395Z",
   "response": "The genre of Inception is Science Fiction.",
   "sessionId": "default",
   "done": true,
+  "doneReason": "stop",
+  "totalDuration": 626241583,
+  "promptEvalCount": 788,
+  "evalCount": 30,
+  "totalTokenCount": 818,
   "tools": [
     {
       "name": "getMovieGenre",
@@ -85,20 +103,13 @@ curl -X POST http://localhost:8088/langchain/chat \
 }
 ```
 
-Run a git command:
+`tools` lists every tool the model actually invoked, with its arguments and output. It is empty when
+the model answered on its own. A failed request keeps the same shape, with `done: false`,
+`doneReason: "error"` and an `error` message.
 
-```bash
-curl -X POST http://localhost:8088/langchain/chat \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "assistant": "GIT",
-    "prompt": "Please pull https://github.com/AnkushNakaskar/LangChainDemo",
-    "useTool": true
-  }'
-```
+### `GET /langchain/health`
 
-The `tools` array lists every tool the model actually invoked, with its arguments and output. It is
-absent when the model answered on its own.
+Returns `{"status":"UP"}`.
 
 ## Configuration
 
@@ -114,43 +125,19 @@ llm:
   timeoutSeconds: 120
   maxMemoryMessages: 10                       # messages of history replayed per conversation
   maxToolCallingRoundTrips: 5                 # tool calls allowed within one answer
-
-git:
-  enabled: true
-  workspaceDir: /tmp/langchain-git-workspace  # git tools cannot escape this directory
-  allowedHosts:
-    - github.com                              # clone urls must point at an allow-listed host
-  timeoutSeconds: 120
-  maxOutputChars: 4000
 ```
-
-The git tools execute real commands on your machine, so every argument is validated: repository
-names and refs must match a conservative pattern, no argument may start with `-`, resolved paths
-must stay inside `workspaceDir`, and clone urls must use `https` against an allow-listed host.
-Commands go to `ProcessBuilder` as an argument list, never through a shell.
 
 ## Working with small models
 
-Models below roughly 7B parameters call tools unreliably. Four failure modes show up constantly,
-and all of them are handled:
+Models below roughly 7B parameters call tools unreliably. A 1B model, shown four tools at once,
+tends to echo the *argument schema* back as the arguments
+(`{"type":"object","properties":{"movieTitle":"Inception"}}`, which binds `movieTitle` to null), and
+to answer in JSON instead of in words.
 
-- **Schema echoed as arguments** — the model returns `{"type":"function","properties":"Inception"}`
-  instead of `{"movieTitle":"Inception"}`. `ToolArgumentSanitizer` unwraps the envelope and re-keys
-  the values by the tool's real parameter names.
-- **Tool call written as prose** — the model puts the call in its text answer instead of in
-  `tool_calls`, so LangChain4j never executes it. `TextToolCallParser` recovers the call, runs it,
-  and feeds the result back to the model.
-- **Tool called for a greeting, with invented arguments** — asked only "Hi", a 1B model calls
-  `gitStatus` with no repository and then retries with a made-up one such as
-  `https://github.com/user/repo`. `ToolCallGuard` refuses a call whose required argument is missing,
-  or whose value appears in none of the session's recent prompts (`PromptHistory`), and nothing is
-  executed. Once a call has been refused, an argument-less listing is refused for the rest of the
-  turn as well, since its output is only ever used to invent the next argument.
-- **The answer that follows such a turn** — a refused model writes nonsense like
-  `git config --get user.name`, or another tool call in JSON. When no tool call in a turn survived
-  the guard, the question is put again to an assistant that has no tools at all, and that answer is
-  returned instead; `llm.maxToolCallingRoundTrips` keeps the refused model from spending a hundred
-  rounds getting there.
+Both are corrected in the system message of `MovieAssistance`, which is why that text is part of the
+contract rather than decoration: it names the argument shape explicitly, forbids the schema keys,
+and asks for a one-sentence answer. `llm.maxToolCallingRoundTrips` bounds a model that keeps
+retrying.
 
-These are a safety net, not a substitute for a capable model. For dependable tool calling use
-`qwen2.5:7b` or `llama3.1:8b`.
+That is enough for the demo, not a substitute for a capable model — a 1B model still occasionally
+writes a tool call into its prose. For dependable tool calling use `qwen2.5:7b` or `llama3.1:8b`.

@@ -6,13 +6,13 @@ import com.langchain.central.model.AIResponse;
 import com.langchain.central.service.LangChainService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import java.time.Instant;
 import javax.validation.Valid;
 import javax.validation.constraints.NotNull;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
 import javax.ws.rs.POST;
 import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
@@ -20,6 +20,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
+ * HTTP entry point of the application.
+ *
+ * <p>The resource only validates the request, hands it to {@link LangChainService} and shapes the
+ * outcome for the caller. Nothing about models, memory or tools is decided here.
+ *
  * @author ankush.nakaskar
  */
 @Slf4j
@@ -31,41 +36,40 @@ public class LangChainResource {
 
     private final LangChainService langChainService;
 
-    @GET
-    @Path("/{event}")
-    @Operation(summary = "API to test oLangchain ")
-    public Response testLangChain(@PathParam("event") final String event) {
-        log.info("Langchain testing is  {}", "start");
-        try {
-            langChainService.process();
-            return Response.ok().entity("Success").build();
-        } finally {
-            log.info("langchain is  {}", "value");
-        }
-    }
-
+    /**
+     * @param request prompt, plus optional sessionId, model override and {@code useTool} flag
+     * @return the answer, the token counts and every tool the model called while answering
+     */
     @POST
     @Path("/chat")
-    @Operation(summary = "API to chat with Langchain ")
-    @RequestBody(description = "Prompt, and optionally a model override and a sessionId")
-    public AIResponse chatWithLangChain(@Valid @NotNull final AIRequest request) {
-        log.info("chatting with langchain  is  {}", "start");
+    @Operation(summary = "Chat with the movie assistant")
+    @RequestBody(description = "Prompt, and optionally a sessionId, a model override and useTool")
+    public AIResponse chat(@Valid @NotNull final AIRequest request) {
+        log.info("Chat requested on session {}", request.getSessionId());
         try {
             final AIResponse response = langChainService.chat(request);
-            log.info("Assistant responded with {} characters",
-                    response.getResponse() == null ? 0 : response.getResponse().length());
+            log.info("Assistant answered with {} characters and {} tool calls",
+                    response.getResponse() == null ? 0 : response.getResponse().length(),
+                    response.getTools() == null ? 0 : response.getTools().size());
             return response;
         } catch (Exception e) {
-            log.error("chatting with langchain failed for prompt {}", request.getPrompt(), e);
+            // the model is a separate process: a timeout or a refusal is an expected outcome here,
+            // and the caller is better served by the reason than by a stack trace
+            log.error("Chat failed for prompt {}", request.getPrompt(), e);
             return AIResponse.builder()
-                    .model(request.getModel())
+                    .createdAt(Instant.now())
                     .sessionId(request.getSessionId())
                     .done(false)
                     .doneReason("error")
                     .error(e.getMessage())
                     .build();
-        } finally {
-            log.info("langchain is  {}", "value");
         }
+    }
+
+    @GET
+    @Path("/health")
+    @Operation(summary = "Liveness probe for the chat endpoint")
+    public Response health() {
+        return Response.ok().entity("{\"status\":\"UP\"}").build();
     }
 }

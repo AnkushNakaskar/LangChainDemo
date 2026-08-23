@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import java.io.IOException;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -79,6 +80,28 @@ public final class ToolCallArguments {
 
     public boolean isEmpty() {
         return fields.isEmpty();
+    }
+
+    /**
+     * @return true when at least one field carries an actual value. Empty containers do not count:
+     *         a model asked for a tool that takes no arguments still tends to send
+     *         {@code {"type":"object","properties":{}}}, which carries nothing.
+     */
+    public boolean hasValues() {
+        return fields.values().stream().anyMatch(ToolCallArguments::isValue);
+    }
+
+    private static boolean isValue(final Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Map<?, ?> nested) {
+            return nested.values().stream().anyMatch(ToolCallArguments::isValue);
+        }
+        if (value instanceof Collection<?> items) {
+            return items.stream().anyMatch(ToolCallArguments::isValue);
+        }
+        return !String.valueOf(value).isBlank();
     }
 
     /** @return the arguments as the JSON object a {@code ToolExecutionRequest} expects */

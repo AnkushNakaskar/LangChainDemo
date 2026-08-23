@@ -55,6 +55,15 @@ public class LLMConfig {
     @Builder.Default
     private int maxMemoryMessages = 10;
 
+    /**
+     * How many times the model may call tools within one answer. A small model that has its calls
+     * refused will otherwise keep calling them, and langchain4j allows a hundred rounds by default.
+     */
+    @Positive
+    @JsonProperty("maxToolCallingRoundTrips")
+    @Builder.Default
+    private int maxToolCallingRoundTrips = 5;
+
     @JsonProperty("logRequests")
     @Builder.Default
     private boolean logRequests = false;

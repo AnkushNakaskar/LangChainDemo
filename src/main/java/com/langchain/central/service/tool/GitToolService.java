@@ -97,6 +97,7 @@ public class GitToolService implements ToolService {
     public String gitRebase(@P("Repository directory name inside the workspace, or its https url")
                             String repositoryName,
                             @P("Branch to rebase onto, for example main") String ontoBranch) {
+        log.info("Tool called: gitRebase for repository {}", repositoryName);
         final String name = toRepositoryName(repositoryName);
         final Path repository = validRepository(name);
         if (repository == null) {
@@ -111,6 +112,7 @@ public class GitToolService implements ToolService {
     @Tool("Show the working tree status of a workspace repository.")
     public String gitStatus(@P("Repository directory name inside the workspace, or its https url")
                             String repositoryName) {
+        log.info("Tool called: gitStatus for repository {}", repositoryName);
         final String name = toRepositoryName(repositoryName);
         final Path repository = validRepository(name);
         if (repository == null) {
@@ -121,6 +123,7 @@ public class GitToolService implements ToolService {
 
     @Tool("List the repositories currently available in the git workspace.")
     public String listRepositories() {
+        log.info("Tool called: list repositories");
         if (!gitConfig.isEnabled()) {
             return "Git tools are disabled.";
         }

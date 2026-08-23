@@ -113,6 +113,7 @@ llm:
   temperature: 0.0
   timeoutSeconds: 120
   maxMemoryMessages: 10                       # messages of history replayed per conversation
+  maxToolCallingRoundTrips: 5                 # tool calls allowed within one answer
 
 git:
   enabled: true
@@ -130,8 +131,8 @@ Commands go to `ProcessBuilder` as an argument list, never through a shell.
 
 ## Working with small models
 
-Models below roughly 7B parameters call tools unreliably. Two failure modes show up constantly, and
-both are handled:
+Models below roughly 7B parameters call tools unreliably. Four failure modes show up constantly,
+and all of them are handled:
 
 - **Schema echoed as arguments** — the model returns `{"type":"function","properties":"Inception"}`
   instead of `{"movieTitle":"Inception"}`. `ToolArgumentSanitizer` unwraps the envelope and re-keys
@@ -139,6 +140,17 @@ both are handled:
 - **Tool call written as prose** — the model puts the call in its text answer instead of in
   `tool_calls`, so LangChain4j never executes it. `TextToolCallParser` recovers the call, runs it,
   and feeds the result back to the model.
+- **Tool called for a greeting, with invented arguments** — asked only "Hi", a 1B model calls
+  `gitStatus` with no repository and then retries with a made-up one such as
+  `https://github.com/user/repo`. `ToolCallGuard` refuses a call whose required argument is missing,
+  or whose value appears in none of the session's recent prompts (`PromptHistory`), and nothing is
+  executed. Once a call has been refused, an argument-less listing is refused for the rest of the
+  turn as well, since its output is only ever used to invent the next argument.
+- **The answer that follows such a turn** — a refused model writes nonsense like
+  `git config --get user.name`, or another tool call in JSON. When no tool call in a turn survived
+  the guard, the question is put again to an assistant that has no tools at all, and that answer is
+  returned instead; `llm.maxToolCallingRoundTrips` keeps the refused model from spending a hundred
+  rounds getting there.
 
 These are a safety net, not a substitute for a capable model. For dependable tool calling use
 `qwen2.5:7b` or `llama3.1:8b`.

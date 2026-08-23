@@ -17,6 +17,8 @@ llm:
   temperature: 0.0
   timeoutSeconds: 120
   maxMemoryMessages: 10
+  # a small model that has its tool calls refused will otherwise keep calling them
+  maxToolCallingRoundTrips: 5
   logRequests: false
   logResponses: false
 git:

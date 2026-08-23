@@ -11,7 +11,10 @@ import com.langchain.central.config.LLMConfig;
 import com.langchain.central.model.AIRequest;
 import com.langchain.central.model.AIResponse;
 import com.langchain.central.model.ToolResponse;
+import com.langchain.central.service.tool.processors.PromptHistory;
 import com.langchain.central.service.tool.processors.TextToolCallParser;
+import com.langchain.central.service.tool.processors.ToolCallGuard;
+import com.langchain.central.service.tool.processors.ToolCallTurn;
 import com.langchain.central.service.tool.processors.ToolExecutors;
 import com.langchain.central.service.tool.ToolService;
 import com.langchain.central.util.LLMConvertors;
@@ -52,6 +55,7 @@ public class LangChainService {
 
     private final LLMConfig llmConfig;
     private final TextToolCallParser textToolCallParser;
+    private final PromptHistory promptHistory;
     private final Map<AssistanceType, Set<ToolService>> toolsByAssistance =
             new EnumMap<>(AssistanceType.class);
     private final Map<String, Assistant> assistants = new ConcurrentHashMap<>();
@@ -59,10 +63,12 @@ public class LangChainService {
     @Inject
     public LangChainService(final LLMConfig llmConfig,
                             final TextToolCallParser textToolCallParser,
+                            final PromptHistory promptHistory,
                             @Named(MOVIE_TOOLS) final Set<ToolService> movieToolServices,
                             @Named(GIT_TOOLS) final Set<ToolService> gitToolServices) {
         this.llmConfig = llmConfig;
         this.textToolCallParser = textToolCallParser;
+        this.promptHistory = promptHistory;
         this.toolsByAssistance.put(AssistanceType.MOVIE, movieToolServices);
         this.toolsByAssistance.put(AssistanceType.GIT, gitToolServices);
 
@@ -88,23 +94,121 @@ public class LangChainService {
         log.info("Chat request on session {} for assistant {} using model {}",
                 sessionId, assistanceType, modelName);
 
-        final Assistant assistant = assistantFor(assistanceType, modelName, request.isUseTools());
-        final List<ToolResponse> recovered = new ArrayList<>();
-        Result<String> result = assistant.assistance().chat(sessionId, request.getPrompt());
+        // recorded before the model runs, so a tool it calls can be checked against the user's words
+        promptHistory.record(sessionId, request.getPrompt());
 
-        for (int attempt = 0; attempt < MAX_TEXT_TOOL_CALL_RETRIES && !hasToolCalls(result); attempt++) {
-            final Optional<ToolExecutionRequest> recoveredCall =
-                    textToolCallParser.parse(result.content(), assistant.toolNames());
-            if (recoveredCall.isEmpty()) {
-                break;
+        final Assistant assistant = assistantFor(assistanceType, modelName, request.isUseTools());
+        final List<ToolResponse> toolResponses = new ArrayList<>();
+        boolean answerIsGuesswork;
+        Result<String> result = null;
+
+        ToolCallTurn.begin();
+        try {
+            result = assistant.assistance().chat(sessionId, request.getPrompt());
+
+            for (int attempt = 0; attempt < MAX_TEXT_TOOL_CALL_RETRIES && !hasToolCalls(result); attempt++) {
+                final Optional<ToolExecutionRequest> recoveredCall =
+                        textToolCallParser.parse(result.content(), assistant.toolNames());
+                if (recoveredCall.isEmpty()) {
+                    break;
+                }
+                final ToolResponse toolResponse = assistant.execute(recoveredCall.get(), sessionId);
+                toolResponses.add(toolResponse);
+                result = assistant.assistance().chat(sessionId, followUpFor(toolResponse));
+                if (ToolCallGuard.isVeto(toolResponse.getResult())) {
+                    // the call was refused because its arguments were not the user's; replaying it
+                    // would only invite the model to invent different ones
+                    break;
+                }
             }
-            final ToolResponse toolResponse = assistant.execute(recoveredCall.get(), sessionId);
-            recovered.add(toolResponse);
-            result = assistant.assistance().chat(sessionId, followUpFor(toolResponse));
+            answerIsGuesswork = ToolCallTurn.producedNothingUsable();
+        } catch (RuntimeException e) {
+            if (!ToolCallTurn.isSpoiled()) {
+                throw e;
+            }
+            // the model spent its whole tool budget on calls that were refused, and langchain4j
+            // gave up on it. There is still a user waiting for an answer, so one is produced.
+            log.warn("Session {} exhausted its tool calls without a usable one: {}",
+                    sessionId, e.getMessage());
+            result = null;
+            answerIsGuesswork = true;
+        } finally {
+            ToolCallTurn.end();
+        }
+
+        if (answerIsGuesswork) {
+            // every tool call this turn was refused, so whatever the model just wrote is built on
+            // its own guesses; the question is answered again with no tools in reach
+            toolResponses.addAll(executedToolsOf(result));
+            result = plainAnswer(assistanceType, modelName, sessionId, request.getPrompt());
+        } else if (looksLikeJson(result.content())) {
+            // the tools ran, but the model signed off with another tool call instead of an answer
+            toolResponses.addAll(executedToolsOf(result));
+            result = restated(assistant, sessionId, result);
         }
 
         final long elapsedNanos = System.nanoTime() - startedAt;
-        return LLMConvertors.toAIResponse(result, modelName, sessionId, elapsedNanos, recovered);
+        return LLMConvertors.toAIResponse(result, modelName, sessionId, elapsedNanos, toolResponses);
+    }
+
+    /**
+     * Asks the model to say in words what it already has, when it answered with JSON instead.
+     *
+     * <p>Having run its tools, a small model often ends the turn with one more call written as
+     * text, for a tool that may not even exist. The tool output is in its memory, so it only has to
+     * be told to use it. The original answer is kept if the retry is no better.
+     */
+    private static Result<String> restated(final Assistant assistant,
+                                           final String sessionId,
+                                           final Result<String> jsonAnswer) {
+        log.info("Session {} answered with JSON; asking for the answer in words", sessionId);
+        final Result<String> restated = assistant.assistance().chat(sessionId, """
+                That reply was JSON, not an answer, and no further tool call is wanted. Using only \
+                the tool output already in this conversation, answer my request in one or two plain \
+                sentences.""");
+
+        return looksLikeJson(restated.content()) ? jsonAnswer : restated;
+    }
+
+    /** @return true when the answer is a JSON value rather than something written for a person */
+    private static boolean looksLikeJson(final String answer) {
+        final String trimmed = answer == null ? "" : answer.strip();
+        return trimmed.startsWith("{") || trimmed.startsWith("[");
+    }
+
+    /**
+     * Answers with an assistant that has no tools at all, so no tool call can be attempted, and
+     * with the tools taken out of the model's reach the question has to be answered in words.
+     */
+    private Result<String> plainAnswer(final AssistanceType assistanceType,
+                                       final String modelName,
+                                       final String sessionId,
+                                       final String prompt) {
+        log.info("Every tool call on session {} was refused; answering without tools", sessionId);
+        return assistantFor(assistanceType, modelName, false)
+                .assistance().chat(sessionId, plainAnswerPrompt(prompt));
+    }
+
+    /**
+     * Wraps the prompt for the tools-less retry. A small model that has just been refused keeps
+     * reaching for the tool vocabulary, answering a greeting with something like
+     * {@code git config --get user.name}, so it is told plainly that this reply is a conversation.
+     */
+    private static String plainAnswerPrompt(final String prompt) {
+        return """
+                The user wrote: %s
+
+                Answer them yourself in one or two short sentences. No tool is available for this \
+                reply, so do not call one, do not print or suggest a command, and do not mention \
+                any repository. If the user was only greeting you or making small talk, greet them \
+                back and offer your help. If they asked for something you would need a tool for, \
+                say what detail you need from them.""".formatted(prompt);
+    }
+
+    private static List<ToolResponse> executedToolsOf(final Result<String> result) {
+        final List<ToolResponse> executed =
+                result == null ? null : LLMConvertors.toToolResponses(result);
+        return executed == null ? List.of() : executed;
     }
 
     private static boolean hasToolCalls(final Result<String> result) {
@@ -113,6 +217,13 @@ public class LangChainService {
 
     /** Hands the recovered tool output back to the model so it can answer, or correct its call. */
     private static String followUpFor(final ToolResponse toolResponse) {
+        if (ToolCallGuard.isVeto(toolResponse.getResult())) {
+            return """
+                    Your call to %s was not executed: %s
+                    Answer my previous request in plain sentences, never with JSON, and do not call \
+                    a tool again in this reply.""".formatted(
+                    toolResponse.getName(), toolResponse.getResult());
+        }
         return """
                 The tool %s was executed with arguments %s and returned:
                 %s
@@ -137,8 +248,10 @@ public class LangChainService {
         final Collection<Object> toolServices = useTools
                 ? new ArrayList<>(toolsByAssistance.getOrDefault(assistanceType, Set.of()))
                 : List.of();
-        // executors are wrapped so malformed arguments from small models are repaired
-        final Map<ToolSpecification, ToolExecutor> tools = ToolExecutors.from(toolServices);
+        // executors are wrapped so malformed arguments from small models are repaired, and so a
+        // call the user never asked for is refused instead of executed
+        final Map<ToolSpecification, ToolExecutor> tools =
+                ToolExecutors.from(toolServices, promptHistory);
 
         final Assistance assistance = switch (assistanceType) {
             case GIT -> build(GitAssistance.class, model, tools);
@@ -157,6 +270,8 @@ public class LangChainService {
 
         if (!tools.isEmpty()) {
             builder.tools(tools);
+            // a refused model keeps trying; without a cap langchain4j lets it run a hundred rounds
+            builder.maxToolCallingRoundTrips(llmConfig.getMaxToolCallingRoundTrips());
         }
         return builder.build();
     }
@@ -172,7 +287,10 @@ public class LangChainService {
             final String output = tools.entrySet().stream()
                     .filter(entry -> entry.getKey().name().equals(request.name()))
                     .findFirst()
-                    .map(entry -> entry.getValue().execute(request, memoryId))
+                    .map(entry ->{
+                        log.info("Executing tool {} with arguments {}", entry.getKey().name(), entry.getValue());
+                     return entry.getValue().execute(request, memoryId);
+                    })
                     .orElse("Unknown tool '" + request.name() + "'.");
 
             return ToolResponse.builder()

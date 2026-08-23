@@ -18,7 +18,8 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Builds the tool map handed to {@code AiServices}, wrapping each executor so that arguments are
- * repaired by {@link ToolArgumentSanitizer} before they are bound to method parameters.
+ * repaired by {@link ToolArgumentSanitizer} and then checked by {@link ToolCallGuard} before they
+ * are bound to method parameters.
  *
  * @author ankush.nakaskar
  */
@@ -27,10 +28,12 @@ import lombok.extern.slf4j.Slf4j;
 public final class ToolExecutors {
 
     /**
-     * @param toolServices objects carrying {@code @Tool} annotated methods
+     * @param toolServices  objects carrying {@code @Tool} annotated methods
+     * @param promptHistory the prompts a call's arguments are checked against
      * @return specification to executor map, ready for {@code AiServices.tools(Map)}
      */
-    public static Map<ToolSpecification, ToolExecutor> from(final Collection<?> toolServices) {
+    public static Map<ToolSpecification, ToolExecutor> from(final Collection<?> toolServices,
+                                                            final PromptHistory promptHistory) {
         final Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
 
         for (final Object toolService : toolServices) {
@@ -44,8 +47,9 @@ public final class ToolExecutors {
                     continue;
                 }
                 tools.put(specification,
-                        sanitizing(new DefaultToolExecutor(toolService, method),
-                                parameterNamesOf(specification)));
+                        guarded(new DefaultToolExecutor(toolService, method),
+                                specification,
+                                promptHistory));
             }
         }
         return tools;
@@ -60,10 +64,29 @@ public final class ToolExecutors {
         return List.copyOf(parameters.properties().keySet());
     }
 
-    /** Delegates to the real executor after rewriting the arguments. */
-    private static ToolExecutor sanitizing(final ToolExecutor delegate,
-                                           final List<String> parameterNames) {
-        return (request, memoryId) -> delegate.execute(rewrite(request, parameterNames), memoryId);
+    /**
+     * Delegates to the real executor after rewriting the arguments, unless the guard refuses the
+     * call, in which case the refusal is returned as the tool output and nothing is executed.
+     */
+    private static ToolExecutor guarded(final ToolExecutor delegate,
+                                        final ToolSpecification specification,
+                                        final PromptHistory promptHistory) {
+        final List<String> parameterNames = parameterNamesOf(specification);
+        final List<String> requirements = ToolCallGuard.requirementsOf(specification);
+
+        return (request, memoryId) -> {
+            final ToolExecutionRequest repaired = rewrite(request, parameterNames);
+            return ToolCallGuard
+                    .veto(repaired, requirements, promptHistory.recentFor(memoryId))
+                    .orElseGet(() -> execute(delegate, repaired, memoryId));
+        };
+    }
+
+    private static String execute(final ToolExecutor delegate,
+                                  final ToolExecutionRequest request,
+                                  final Object memoryId) {
+        ToolCallTurn.recordExecution(ToolCallArguments.ofJson(request.arguments()).hasValues());
+        return delegate.execute(request, memoryId);
     }
 
     private static ToolExecutionRequest rewrite(final ToolExecutionRequest request,

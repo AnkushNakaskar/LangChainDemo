@@ -1,5 +1,6 @@
 package com.langchain.central.model;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.langchain.central.assistance.AssistanceType;
 import javax.validation.constraints.NotBlank;
@@ -56,8 +57,12 @@ public class AIRequest {
     /**
      * Whether the assistant's tools are offered to the model. Small models tend to call tools even
      * for unrelated prompts, so set this to false for general questions.
+     *
+     * <p>{@code useTool} is accepted as an alias, because the singular form reads naturally and was
+     * otherwise silently ignored, leaving tools enabled when the caller meant to switch them off.
      */
     @Builder.Default
+    @JsonAlias("useTool")
     private boolean useTools = true;
 
     /**

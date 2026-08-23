@@ -1,9 +1,11 @@
 package com.langchain.central.service.tool.processors;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonReadFeature;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.google.inject.Singleton;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import java.util.Collection;
@@ -39,9 +41,17 @@ public class TextToolCallParser {
     private final ObjectMapper objectMapper;
 
     public TextToolCallParser() {
-        // owns its mapper: recovery must not change behaviour when the application mapper is tuned
-        this.objectMapper = new ObjectMapper()
-                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        // owns its mapper: recovery must not change behaviour when the application mapper is tuned,
+        // and it reads deliberately loosely, because a model that writes a call as text tends to
+        // write it as sloppy JSON too
+        this.objectMapper = JsonMapper.builder()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .enable(JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES)
+                .enable(JsonReadFeature.ALLOW_SINGLE_QUOTES)
+                .enable(JsonReadFeature.ALLOW_TRAILING_COMMA)
+                .enable(JsonReadFeature.ALLOW_MISSING_VALUES)
+                .enable(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS)
+                .build();
     }
 
     /**
@@ -54,15 +64,32 @@ public class TextToolCallParser {
         if (toolNames == null || toolNames.isEmpty()) {
             return Optional.empty();
         }
-        return JsonFragmentExtractor.firstJsonValue(answer)
-                .flatMap(this::readCall)
+        return readCall(answer)
                 .map(TextToolCall::unwrapped)
                 .filter(call -> call.isCallToAnyOf(toolNames))
                 .map(TextToolCallParser::toExecutionRequest);
     }
 
+    /**
+     * Reads the answer as written and, only if that fails, once more after repairing it.
+     *
+     * <p>The repair is applied to the answer rather than to the extracted fragment because an
+     * unquoted value throws the extractor off as well: the stray quote that ends such a value looks
+     * like the start of a string, so every bracket after it is counted as string content and the
+     * fragment is closed in the wrong place. Quoting the values first gives the extractor something
+     * it can track. Trying the untouched answer first keeps well formed calls on the plain path, so
+     * the repair can never change how they are understood.
+     */
+    private Optional<TextToolCall> readCall(final String answer) {
+        return extractCall(answer).or(() -> extractCall(MalformedJsonRepairer.repair(answer)));
+    }
+
+    private Optional<TextToolCall> extractCall(final String text) {
+        return JsonFragmentExtractor.firstJsonValue(text).flatMap(this::readExactly);
+    }
+
     /** Reads a single call, or the first of a list when the model batched its calls. */
-    private Optional<TextToolCall> readCall(final String json) {
+    private Optional<TextToolCall> readExactly(final String json) {
         try {
             return json.startsWith(ARRAY_START)
                     ? objectMapper.readValue(json, CALL_LIST).stream()

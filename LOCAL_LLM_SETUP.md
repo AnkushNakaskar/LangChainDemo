@@ -170,6 +170,7 @@ llm:
   temperature: 0.0
   timeoutSeconds: 120
   maxMemoryMessages: 10
+  maxToolCallingRoundTrips: 5
 ```
 
 A model imported from a Hugging Face GGUF keeps its full tag, so the name can also look like
@@ -226,11 +227,12 @@ Both returning JSON means you are ready to
 
 This application lets the model call Java methods (`getMovieGenre`, `gitPull`, …). Very small models
 handle that badly: a 1B model often echoes the *argument schema* it was shown instead of real
-arguments, or writes the tool call into its text answer rather than emitting a proper `tool_calls`
-entry.
+arguments, writes the tool call into its text answer rather than emitting a proper `tool_calls`
+entry, or calls a tool for a plain greeting with arguments it invented on the spot.
 
-The application repairs both of those cases — see `ToolArgumentSanitizer` and `TextToolCallParser` —
-so a 1B model works well enough for a demo. For dependable behaviour, use a 7B or 8B model:
+The application handles all three — see `ToolArgumentSanitizer`, `TextToolCallParser` and
+`ToolCallGuard` — so a 1B model works well enough for a demo. For dependable behaviour, use a 7B or
+8B model:
 
 ```bash
 ollama pull qwen2.5:7b

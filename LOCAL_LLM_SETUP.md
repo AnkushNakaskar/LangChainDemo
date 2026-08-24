@@ -39,6 +39,20 @@ Download the macOS app from [ollama.com/download](https://ollama.com/download) a
 brew install ollama
 ```
 
+Or follow below steps :
+```
+ankush.nakaskar@PP-M4QYWHM2GC personal_projects % curl -fsSL https://ollama.com/install.sh | sh
+
+>>> Downloading Ollama for macOS...
+######################################################################## 100.0%
+>>> Installing Ollama to /Applications...
+>>> Adding 'ollama' command to PATH (may require password)...
+Password:
+>>> Starting Ollama...
+>>> Install complete. You can now run 'ollama'.
+
+```
+
 Start the background server:
 
 ```bash
@@ -68,6 +82,52 @@ If that succeeds, skip to [step 5](#5-point-the-application-at-your-model).
 
 If it fails with `403 Forbidden`, `certificate verify failed`, or
 `this model requires a subscription`, continue below.
+
+### 3a. Pull straight from Hugging Face
+
+Ollama is not limited to its own library — once installed, it can pull any GGUF model published on
+Hugging Face. Browse for one, for example:
+
+<https://huggingface.co/unsloth/Llama-3.2-1B-Instruct-GGUF/tree/main>
+
+On the repository page press **Use this model → Ollama**, and Hugging Face gives you the exact
+command:
+
+```bash
+ollama run hf.co/unsloth/Llama-3.2-1B-Instruct-GGUF:UD-Q4_K_XL
+```
+
+Run it in a terminal — that is all. Ollama downloads the weights and drops you straight into a chat
+with the model running locally:
+
+```text
+Last login: Sat Aug 22 12:37:05 on ttys007
+ankush.nakaskar@PP-M4QYWHM2GC personal_projects % ollama run hf.co/unsloth/Llama-3.2-1B-Instruct-GGUF:UD-Q4_K_XL
+pulling manifest
+pulling bb1e30135213: 100% ▕██████████████████████████▏ 834 MB
+verifying sha256 digest
+writing manifest
+success
+>>> hi
+How's your day going so far?
+
+>>> I am Ankush What is your name ?
+Nice to meet you, Ankush! My name is not publicly known, but I'm an AI assistant, so I don't have a
+personal name. I'm here to help answer your questions, provide information, and chat with you about
+any topic you'd like. What's on your mind today?
+
+>>> What is the model name
+My technology model is named "Hydy"
+
+>>> Send a message (/? for help)
+```
+
+Type `/bye` to leave the chat; the model stays installed. `ollama list` then reports the full tag
+(`hf.co/unsloth/Llama-3.2-1B-Instruct-GGUF:UD-Q4_K_XL`), which is what goes into `llm.modelName` —
+see [step 5](#5-point-the-application-at-your-model).
+
+If this download is blocked by SSL inspection, fall back to the browser route in
+[step 4b](#4b-download-the-gguf-file-with-your-browser).
 
 ---
 

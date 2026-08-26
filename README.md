@@ -141,3 +141,11 @@ retrying.
 
 That is enough for the demo, not a substitute for a capable model — a 1B model still occasionally
 writes a tool call into its prose. For dependable tool calling use `qwen2.5:7b` or `llama3.1:8b`.
+
+
+## Open source libraries to look for 
+ * MCP Services and CLI :
+   * [https://glama.ai](https://glama.ai/)
+   * https://mcp.so/
+ * Open source Models : 
+   * https://huggingface.co/models

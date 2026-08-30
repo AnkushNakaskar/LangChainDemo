@@ -1,4 +1,4 @@
-# LangChain4j Assistants (Experimental)
+# LangChain4j Assistants
 
 A Java + LangChain4j service that runs against a **local LLM on your Mac** and lets the model call
 real Java methods as tools, answering questions from an in-memory movie dataset.
